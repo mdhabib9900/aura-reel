@@ -108,10 +108,11 @@ original engine; `-preset fast` in `finish.mjs` only reduces encode CPU time, no
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| `Node 16.13.2 or newer is needed` | Node 12/14 or a 64-bit Node in PATH | Install `node-v16.20.2-win-x86.msi`, check `where node` |
-| `Incompatible browser: ... needs Windows 10+` | Chrome 110+ installed | Install 32-bit Chrome 109; set `SHELL_EXE` |
+| `Node.js 16.13.2 or newer is needed` | Node 12/14 or a 64-bit Node in PATH | Install `node-v16.20.2-win-x86.msi`, check `where node` |
+| `Chrome/Chromium <version> needs Windows 10+; Windows 7 needs version 109` | Chrome 110+ installed | Install 32-bit Chrome 109; set `SHELL_EXE` |
 | `64-bit browser cannot run on 32-bit Windows` | 64-bit `chrome.exe` / ffmpeg | Use 32-bit Chrome 109; bundled `@ffmpeg-installer/win32-ia32` |
 | `Browser missing: ...` | No browser found | Run `node browser.mjs` or install Chrome 109 and set `SHELL_EXE` |
+| `out of memory` / sound mix stops on a long film | `sound.mjs` keeps the whole mix in memory: about 36 bytes per sample, so roughly 100 MB for 1 min, 520 MB for 5 min, 1 GB for 10 min | Keep one film under about 5 minutes on 2 GB, or render it as parts and join them with ffmpeg concat (`finish.mjs` only muxes one video with one sound file). Estimate from the code, not measured on the laptop |
 | `ffmpeg missing` | `npm ci` skipped | Re-run `node setup.mjs`; or set `FFMPEG` |
 | `WebGL2 is not available` | GPU driver / browser flags | Try `SW=1` (SwiftShader); enable hardware acceleration in Chrome |
 | `ERR... frame timed out` | Stalled WebGL call or driver | Automatic browser restart + retry twice; check `FRAME_TIMEOUT` |

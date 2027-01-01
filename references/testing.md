@@ -74,6 +74,7 @@ node finish.mjs out/test_short.mp4 out/sound_1s.wav out/final_short.mp4
 1. **Windows 7 32-bit + 32-bit Chrome 109 runtime** — UNVERIFIED (no Win7 machine here). `node browser.mjs` downloads pinned `Win/1070081` Chromium 109.0.5414.120, and `setup.mjs` validates PE i386 + version ≤109, but that download and launch must be run on the target laptop (`storage.googleapis.com` is blocked in this sandbox).
 2. **Full 1080×1920 S=1 Q=1 video** — one full-HD still rendered and inspected (PASS for the still). A multi-frame full-HD video was not rendered (about 26 min per frame here), so full-HD video and full-HD FFmpeg encode are UNVERIFIED.
 3. **2 GB RAM ceiling** — UNVERIFIED as a hard limit; memory-aware single-worker design and 32-bit PE audit were verified. On the laptop use `J=1` (auto-selected), `CHUNK=24`, `RESUME=1`.
+4. **Long-film memory (sound mix)** — `sound.mjs` holds about 36 bytes per output sample (calculated from its Float32Array / Buffer sizes). Estimated ~520 MB for 5 min and ~1 GB for 10 min; not measured on 32-bit / 2 GB. Documented as a limit in `setup-windows7.md`; the mix algorithm was not changed so sound quality is unchanged.
 
 ## 5. How to reproduce the audit
 
@@ -91,3 +92,17 @@ Full Windows 7 install/configuration and troubleshooting: `references/setup-wind
 - `test-compat.mjs` after the `protocolTimeout` edit: 13/13 PASS/UNVERIFIED, 0 FAIL.
 - Music documentation: `music/aura-eyes.mp3` (1.29 MB) is tracked in the repo; SKILL.md and `music/PUT-THE-SONG-HERE.txt` previously said the file was not part of the skill. Corrected. No licence verified; no redistribution right claimed.
 - Windows command safety: no `shell:true` and no `exec` in any engine file; all child processes use argument arrays.
+
+## Update: third verification pass (environment re-created)
+
+The sandbox was re-created between passes, so `.testenv/` (Node 16.20.2, Chromium 126 + SwiftShader libs, FFmpeg) was rebuilt from the npm registry and the engine was re-baked with `setup.mjs`. Results of this pass:
+
+- `npm ci` on Node 16.20.2 / npm 8.19.4: exit 0, 92 packages.
+- `test-compat.mjs`: 13/13 PASS/UNVERIFIED, 0 FAIL (the one earlier FAIL was 0/85 shapes because the git-ignored `bake/` folder was gone; `setup.mjs` regenerated all 85).
+- Short video `S=.1 Q=.2`, 1.0 s, 24 frames: rendered and verified by the render in 386 s; independent FFmpeg decode: 24 frames, 108×192, 24 fps, 1.00 s.
+- Final mux `finish.mjs`: H.264 + AAC 48 kHz stereo; video and audio both decode; `check.mjs`: pops none, frozen frames none.
+- Sound: 2 SFX events mixed to -14.4 LUFS (target -14).
+- Resume: 12-frame, 3-chunk render kept parts; chunk 155 truncated while its `.ok` stayed; `RESUME=1` logged `8 valid frames kept, 4 frames to render`, re-rendered only 155–159, final video decodes 12/12 frames.
+- Stop (SIGTERM) during a render: `Stopped (SIGTERM); cleaning up ...`; afterwards no render/chromium/ffmpeg process, no `/tmp/aura-chrome-*` profile, no `.building.mp4`. Chunk parts kept on purpose for resume.
+- Browser version on this sandbox's Chromium 126: `--version` did not answer within the 10 s limit, so the version shows `unknown`. Off Windows this is tolerated; on Windows 7 the same failure is a hard refusal (`tools.mjs` `browserInfo`).
+- Path safety: HTTP and CDP file handlers resolve under the skill root and reject anything outside it.
