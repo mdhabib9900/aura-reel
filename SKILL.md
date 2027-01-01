@@ -9,13 +9,13 @@ The user brings an idea in one or two sentences. You do the rest: script, charac
 
 ## 0. "Install this skill"
 1. If you got a zip: unpack it. The folder with this SKILL.md must end up as `.claude/skills/aura-reel/` inside the user's current folder.
-2. Check that Node 20 or newer is there (`node -v`). If not, ask the user to install it from nodejs.org and wait.
-3. Make the work folder and test it (never work inside the skill): copy `engine/` to `reel/engine/`, then in `reel/engine/`: `node setup.mjs` (1-3 minutes, downloads the packages and a headless browser, ffmpeg only if it is missing), then `S=.4 Q=.8 node render.mjs still out/test 1.2 6.9`.
+2. Check that Node 16.13.2 or newer is there (`node -v`). Node 16 LTS is the target runtime (32-bit `win-x86` on Windows 7); Node 20+ is not needed. If Node is missing or too old, ask the user to install Node.js 16 from nodejs.org and wait.
+3. Make the work folder and test it (never work inside the skill): copy `engine/` to `reel/engine/`, then in `reel/engine/`: `node setup.mjs` (installs the pinned Node 16 packages and 32-bit ffmpeg, bakes the 3D shapes, and checks that a Windows 7 compatible browser is configured). On Windows 7 32-bit the browser is 32-bit Chrome 109 (`SHELL_EXE`, or `node browser.mjs`); see `references/setup-windows7.md` for exact install and troubleshooting steps. Then test: `S=.4 Q=.8 node render.mjs still out/test 1.2 6.9`.
 4. Look at the test pictures yourself, show them, and say: "Ready." If pictures take more than about 30 s each, the graphics card is not used: say that a film will take long on this computer.
 5. **The song, once.** These reels live from one sound: **"Aura Eyes"** (remastered / slowed phonk). It belongs to its makers (released by BRUTAL and MOG), so the file is not in this skill. Say in simple words: "This kind of reel needs the song Aura Eyes. Put your song file into the folder `music` and I use it in every reel, with the drop exactly on the hit. No file? Then I give you a version without the song and you add Aura Eyes inside Instagram or TikTok." Put the file into the `music/` folder of this skill (all later reels find it there) and run `node song.mjs` in `reel/engine/`: it shows the drops. Then: "Tell me your story."
    Never download the song from a video site yourself, and tell the user once that posting it needs the right to use it (a licence, or the song from the app's own music library).
 
-On Windows run the commands in Git Bash, or in PowerShell set the values first: `$env:S=".4"; $env:Q=".8"; node render.mjs ...`.
+On Windows run the commands in Git Bash, or in PowerShell set the values first: `$env:S=".4"; $env:Q=".8"; node render.mjs ...`. On a 2 GB / 32-bit Windows 7 laptop keep the last number (browser workers) at `1`: visual quality, resolution, effects and animation stay unchanged, only RAM use is controlled. If a render stops, `RESUME=1` restores only the missing or corrupt chunks. Full setup, browser path configuration, memory settings and error fixes: `references/setup-windows7.md`.
 
 ## 1. A new reel, step by step
 Stop and wait for the user where it says WAIT.
@@ -134,7 +134,7 @@ node sound.mjs sound.json out/sound.wav                               # voices +
 node finish.mjs out/film.mp4 out/sound.wav ../my-reel_v1.mp4          # finished file with the song
 node finish.mjs out/film.mp4 out/sound_no-song.wav ../my-reel_v1_no-song.mp4   # for the song inside the app
 ```
-S = size, Q = quality, M = film file, LEN = seconds, last number = browsers at the same time (3 with a strong graphics card, 1 otherwise). If a render was stopped, start it again with `RESUME=1`.
+S = size, Q = quality, M = film file, LEN = seconds, last number = browsers at the same time (auto-capped to 1 on 2 GB RAM or 32-bit Node, up to 3 on a strong 64-bit computer). If a render was stopped, start it again with `RESUME=1` (valid chunks are decode-checked and kept; only missing or corrupt ones are rendered again).
 
 **One change in a finished film**: `... node render.mjs video out/fix.mp4 3 41 43.5` renders only 41-43.5 s, then replace that part with ffmpeg (cut on full frames, `trim=start_frame=`), and run `finish.mjs` with the next number.
 

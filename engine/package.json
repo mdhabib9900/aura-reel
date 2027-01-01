@@ -1,1 +1,20 @@
-{"name":"aura-reel-engine","version":"1.0.0","private":true,"type":"module","dependencies":{"puppeteer-core":"^26.3.0","three":"^0.188.0"}}
+{
+  "name": "aura-reel-engine",
+  "version": "1.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Aura-Reel rendering engine — Node.js 16 / Windows 7 32-bit / low-RAM compatible",
+  "engines": {
+    "node": ">=16.13.2"
+  },
+  "scripts": {
+    "setup": "node setup.mjs",
+    "browser": "node browser.mjs",
+    "bake": "node bake.mjs"
+  },
+  "dependencies": {
+    "@ffmpeg-installer/ffmpeg": "1.1.0",
+    "puppeteer-core": "21.11.0",
+    "three": "0.160.1"
+  }
+}
