@@ -190,7 +190,7 @@ const open = async (forceSoftware = false) => {
       headless: isShell ? "shell" : false,
       pipe: process.platform !== "win32", // Win7: use local websocket, not pipe transport
       args,
-      protocolTimeout: 600000,
+      protocolTimeout: Math.max(600000, FRAME_TIMEOUT), // CDP calls may wait as long as one frame is allowed to take
       timeout: 120000,
       env: {...process.env},
       dumpio: false,

@@ -38,7 +38,7 @@ All original story/scene/camera/lighting/animation/VFX/sound source files (`gl.j
 
 | Feature | Status | Evidence |
 |---|---|---|
-| 1080×1920 vertical output (S=1) | **UNVERIFIED** at full resolution | `W=Math.round(1080*S/2)*2`, `H=Math.round(1920*S/2)*2` unchanged; full 1080×1920 render not executed in CPU-only SwiftShader sandbox (would take hours). Scaled structure verified at 108×192 and 432×768 |
+| 1080×1920 vertical output (S=1) | **PARTIAL** — one full-HD still PASS; full-HD video UNVERIFIED | `S=1 Q=1 node render.mjs still out/fullhd_still 6.7` rendered a 1080×1920 frame (ffprobe confirmed) in 1557 s on the 2-CPU software-WebGL sandbox. A multi-frame full-HD video would take many hours here, so it was not rendered. The first attempt failed because `protocolTimeout` was a hard-coded 600 s; it is now `max(600000, FRAME_TIMEOUT)`. |
 | 9:16 aspect ratio | **PASS** | `1080/1920 = 0.5625`; test outputs 108×192 and 432×768 = 9:16 |
 | 24 FPS | **PASS** | `FPS=24` in `render.mjs`, `check.mjs`, FFmpeg `-r 24`; `check.mjs` on final video reports 24 frames for 1.00 s |
 | Cinematic camera movement | **PASS** | Frames `f2.jpg` vs `f8.jpg` from `starter.js` shot 4; `check.mjs`: no frozen frames |
@@ -72,7 +72,7 @@ node finish.mjs out/test_short.mp4 out/sound_1s.wav out/final_short.mp4
 ## 4. Known limits / not verified
 
 1. **Windows 7 32-bit + 32-bit Chrome 109 runtime** — UNVERIFIED (no Win7 machine here). `node browser.mjs` downloads pinned `Win/1070081` Chromium 109.0.5414.120, and `setup.mjs` validates PE i386 + version ≤109, but that download and launch must be run on the target laptop (`storage.googleapis.com` is blocked in this sandbox).
-2. **Full 1080×1920 S=1 Q=1 render** — UNVERIFIED here (software WebGL too slow); all code paths are identical, only pixel count is controlled by `S`.
+2. **Full 1080×1920 S=1 Q=1 video** — one full-HD still rendered and inspected (PASS for the still). A multi-frame full-HD video was not rendered (about 26 min per frame here), so full-HD video and full-HD FFmpeg encode are UNVERIFIED.
 3. **2 GB RAM ceiling** — UNVERIFIED as a hard limit; memory-aware single-worker design and 32-bit PE audit were verified. On the laptop use `J=1` (auto-selected), `CHUNK=24`, `RESUME=1`.
 
 ## 5. How to reproduce the audit
@@ -84,3 +84,10 @@ node test-compat.mjs        # 13 checks: Node 16, deps, native modules, tools, s
 S=.4 Q=.8 node render.mjs still out/test 1.2 6.9
 ```
 Full Windows 7 install/configuration and troubleshooting: `references/setup-windows7.md`.
+
+## Update: second verification pass
+
+- `npm install` AND `npm ci` on genuine Node 16.20.2 / npm 8.19.4: both exit 0, `added 92 packages`, lockfile byte-identical after install — PASS.
+- `test-compat.mjs` after the `protocolTimeout` edit: 13/13 PASS/UNVERIFIED, 0 FAIL.
+- Music documentation: `music/aura-eyes.mp3` (1.29 MB) is tracked in the repo; SKILL.md and `music/PUT-THE-SONG-HERE.txt` previously said the file was not part of the skill. Corrected. No licence verified; no redistribution right claimed.
+- Windows command safety: no `shell:true` and no `exec` in any engine file; all child processes use argument arrays.
