@@ -39,7 +39,7 @@ const S={
  pop:()=>tone(.07,t=>420+9000*t,dec(.018)),
 };
 function crackle(d,k){const x=T(d);for(let i=0;i<d*k;i++){const a=Math.floor(abs(rn())*(x.length-400)),g=abs(rn());for(let j=0;j<300;j++)x[a+j]+=g*rn()*exp(-j/40)}return high(x,1200)}
-const load=(f,af)=>{const p=path.resolve(dir,f);if(!fs.existsSync(p))throw Error("file not found: "+p);const r=spawnSync(FF,["-v","error","-i",p,"-ac","2","-ar",""+SR,...(af?["-af",af]:[]),"-f","f32le","-"],{maxBuffer:2**31-1}).stdout,x=new Float32Array(r.buffer.slice(r.byteOffset,r.byteOffset+r.length)),n=x.length>>1,L=new Float32Array(n),R=new Float32Array(n);for(let i=0;i<n;i++){L[i]=x[2*i];R[i]=x[2*i+1]}return[L,R]};
+const load=(f,af)=>{const p=path.resolve(dir,f);if(!fs.existsSync(p))throw Error("file not found: "+p);const r=spawnSync(FF,["-v","error","-i",p,"-ac","2","-ar",""+SR,...(af?["-af",af]:[]),"-f","f32le","-"],{maxBuffer:1<<28}).stdout,x=new Float32Array(r.buffer.slice(r.byteOffset,r.byteOffset+r.length)),n=x.length>>1,L=new Float32Array(n),R=new Float32Array(n);for(let i=0;i<n;i++){L[i]=x[2*i];R[i]=x[2*i+1]}return[L,R]};
 const put=(b,[L,R],at,g=1,pan=0)=>{const o=Math.round(at*SR),gl=g*min(1,1-pan),gr=g*min(1,1+pan);for(let i=max(0,-o);i<L.length&&i+o<N;i++){b[0][i+o]+=L[i]*gl;b[1][i+o]+=R[i]*gr}};
 const fade=(x,a=.005,b=.03)=>{const n=x.length,i=min(n>>1,a*SR|0),o=min(n>>1,b*SR|0);for(let k=0;k<i;k++)x[k]*=k/i;for(let k=0;k<o;k++)x[n-1-k]*=k/o;return x};
 // room: comb + allpass reverb. small = talk, hall = shout, giant = very big voice
@@ -58,8 +58,9 @@ for(const b of[FX,MU])for(const ch of b){const d=low(low(ch,500),500);for(let i=
 // music and world step back while somebody speaks
 const du=new Float32Array(N);{let e=0;for(let i=0;i<N;i++){const v=max(abs(VO[0][i]),abs(VO[1][i]));e=v>e?e+(v-e)*.004:e*(1-1/(SR*.22));du[i]=1/(1+min(1,e*9)*(C.duck??1.1))}}
 const deep=AUTO?1.4:1; // the song goes further down under a voice than the world does
-const IN=["-f","f32le","-ar",""+SR,"-ac","2","-i","-"];function master(out,mu){const o=Buffer.alloc(N*8);for(let i=0;i<N;i++)for(const c of[0,1])o.writeFloatLE(tanh((VO[c][i]+FX[c][i]*(.55+.45*du[i])+mu*MU[c][i]*pow(du[i],deep))*.9),(2*i+c)*4);
- const m=spawnSync(FF,["-hide_banner",...IN,"-af","ebur128","-f","null","-"],{input:o,maxBuffer:1<<28}).stderr.toString(),I=+[...m.matchAll(/I:\s+(-?[\d.]+) LUFS/g)].at(-1)[1];
- let g=(C.lufs??-14)-I,L2=0;for(let k=0;k<6;k++){spawnSync(FF,["-v","error","-y",...IN,"-af",`volume=${g}dB,alimiter=limit=0.72:level=0:attack=2:release=60`,"-c:a","pcm_s16le",out],{input:o});L2=+[...spawnSync(FF,["-hide_banner","-i",out,"-af","ebur128","-f","null","-"],{maxBuffer:1<<28}).stderr.toString().matchAll(/I:\s+(-?[\d.]+) LUFS/g)].at(-1)[1];if(abs(L2-(C.lufs??-14))<.4)break;g+=(C.lufs??-14)-L2}
+const IN=["-f","f32le","-ar",""+SR,"-ac","2","-i","-"];function master(out,mu){fs.mkdirSync(path.dirname(path.resolve(out)),{recursive:true});const o=Buffer.alloc(N*8);for(let i=0;i<N;i++)for(const c of[0,1])o.writeFloatLE(tanh((VO[c][i]+FX[c][i]*(.55+.45*du[i])+mu*MU[c][i]*pow(du[i],deep))*.9),(2*i+c)*4);
+ const lufs=s=>{const q=[...String(s).matchAll(/I:\s+(-?[\d.]+) LUFS/g)].at(-1);return q?+q[1]:-14};
+ const m=spawnSync(FF,["-hide_banner",...IN,"-af","ebur128","-f","null","-"],{input:o,maxBuffer:1<<28}).stderr.toString(),I=lufs(m);
+ let g=(C.lufs??-14)-I,L2=0;for(let k=0;k<6;k++){spawnSync(FF,["-v","error","-y",...IN,"-af",`volume=${g}dB,alimiter=limit=0.72:level=0:attack=2:release=60`,"-c:a","pcm_s16le",out],{input:o});L2=lufs(spawnSync(FF,["-hide_banner","-i",out,"-af","ebur128","-f","null","-"],{maxBuffer:1<<28}).stderr.toString());if(abs(L2-(C.lufs??-14))<.4)break;g+=(C.lufs??-14)-L2}
  console.log(out,C.length+" s",L2+" LUFS")}
 master(out,1);if(C.music!==false){master(out.replace(/(\.\w+)?$/,"_no-song$1"),0);const H=hitsOf(C);if(H.length)console.log("song added in the app instead? Use the version without the song and move the song there until its drop lands at "+H.at(-1).toFixed(1)+" s of the film")}
