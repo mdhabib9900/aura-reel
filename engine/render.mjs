@@ -11,6 +11,7 @@ import os from "os";
 import {spawn, spawnSync} from "child_process";
 import pp from "puppeteer-core";
 import {ffmpeg, browser, browserInfo, gpuArgs, workerLimit, SW} from "./tools.mjs";
+import * as BA from "./browser-adapter.mjs";
 
 const [,, mode, out, ...r] = process.argv;
 const FPS = 24;
@@ -27,6 +28,8 @@ const SHELL = browser();
 // ---- process lifecycle: no orphan browser / ffmpeg / node processes ----
 const children = new Set();
 const profiles = new Set();
+const activeSessions = new Set(); // browser sessions Aura-Reel opened (own process, or own tabs)
+let lockFile = null, lockHeld = false;
 let srv = null;
 let exiting = false;
 
@@ -45,6 +48,7 @@ const cleanup = () => {
   for (const d of profiles) { try { fs.rmSync(d, {recursive: true, force: true}); } catch {} }
   profiles.clear();
   try { if (srv) srv.close(); } catch {}
+  if (lockHeld) { try { fs.unlinkSync(lockFile); } catch {} lockHeld = false; }
 };
 process.on("exit", cleanup);
 for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) {
@@ -52,8 +56,12 @@ for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) {
     if (exiting) return;
     exiting = true;
     console.error(`\nStopped (${sig}); cleaning up browser and ffmpeg processes...`);
-    cleanup();
-    process.exit(sig === "SIGINT" ? 130 : 143);
+    // Own tabs of a sandbox browser are closed and then disconnected; a local Chrome process is closed. Bounded in time.
+    const closing = Promise.all([...activeSessions].map(x => x.close().catch(() => {})));
+    Promise.race([closing, new Promise(r => setTimeout(r, 4000))]).then(() => {
+      cleanup();
+      process.exit(sig === "SIGINT" ? 130 : 143);
+    });
   });
 }
 process.on("uncaughtException", e => { console.error("FATAL", e.stack || e); cleanup(); process.exit(1); });
@@ -61,12 +69,43 @@ process.on("unhandledRejection", e => { console.error("FATAL", e && e.stack || e
 
 const die = msg => { console.error(msg); cleanup(); process.exit(1); };
 if (!FF) die("ffmpeg missing: run  node setup.mjs  (or set FFMPEG=<path to 32-bit ffmpeg.exe>)");
-if (!SHELL) die("Browser missing: run  node setup.mjs  and configure SHELL_EXE to 32-bit Chrome 109 (see references/setup-windows7.md)");
-const BI = browserInfo(SHELL);
-if (!BI.ok) die((!fs.existsSync(SHELL) ? "Browser missing" : "Incompatible browser") + ": " + BI.reason +
-  "\nBrowser path: " + SHELL + "\nSet SHELL_EXE to 32-bit Chrome 109 (see references/setup-windows7.md).");
+// ---- browser selection: auto | chrome | sandbox (engine/browser.json or BROWSER_MODE) ----
+let BMODE = "auto";
+try { BMODE = BA.requestedMode(); } catch (e) { die(e.message); }
+const PLAN = await BA.plan(BMODE);
+console.log(BA.describePlan(PLAN));
+if (!PLAN.order.length) {
+  die(`No browser is available for mode "${BMODE}".\n` +
+    (BMODE !== "sandbox" ? `  local Chrome: ${PLAN.chrome.reason}\n` : "") +
+    (BMODE !== "chrome" ? `  sandbox: ${PLAN.sandbox.reason}\n` : "") +
+    "See references/browsers.md and references/setup-windows7.md.");
+}
+let ACTIVE = PLAN.order[0];
+const labelOf = k => k === "chrome"
+  ? `local Chrome ${PLAN.chrome.version} (${PLAN.chrome.path})`
+  : `agent sandbox browser ${PLAN.sandbox.version} (${PLAN.sandbox.endpoint})`;
+let BROWSER_LABEL = labelOf(ACTIVE);
+
+// ---- output lock: one render per output file at a time (two tasks must not write the same parts or MP4) ----
+const acquireLock = () => {
+  lockFile = path.resolve(out) + ".render.lock";
+  if (fs.existsSync(lockFile)) {
+    let pid = 0;
+    try { pid = JSON.parse(fs.readFileSync(lockFile, "utf8")).pid | 0; } catch {}
+    let alive = false;
+    if (pid && pid !== process.pid) { try { process.kill(pid, 0); alive = true; } catch (e) { alive = e.code === "EPERM"; } }
+    if (alive) die(`Another render is already writing ${out} (pid ${pid}). Wait for it to finish, or stop it, before rendering the same file again.`);
+    console.log("Removing stale lock from an earlier render that did not finish:", lockFile);
+    try { fs.unlinkSync(lockFile); } catch {}
+  }
+  fs.writeFileSync(lockFile, JSON.stringify({pid: process.pid, started: new Date().toISOString(), mode}));
+  lockHeld = true;
+};
+
 if (mode !== "still" && mode !== "video") die("Usage: node render.mjs still <out> <t...> | node render.mjs video <out.mp4> <workers> [from] [to]");
+if (!fs.existsSync(path.join(root, "bake", "list.json"))) die("The 3D shapes are not baked yet (bake/list.json is missing). Run:  node setup.mjs   (or node bake.mjs), then render again.");
 if (!(W >= 2 && H >= 2)) die("Invalid S size: " + process.env.S);
+if (mode === "still" || mode === "video") acquireLock();
 
 // ---- FFmpeg process wrapper with strict exit status ----
 function enc(outPath, extra = []) {
@@ -165,44 +204,44 @@ const files = async p => {
   await c.send("Fetch.enable", {patterns: ["*/film.html*", "*.js*", "*.json*", "*/mesh/*", "*/img/*", "*/favicon.ico"].map(urlPattern => ({urlPattern}))});
 };
 
-const open = async (forceSoftware = false) => {
-  const isShell = /headless[-_]?shell/i.test(path.basename(SHELL));
-  const profile = fs.mkdtempSync(path.join(os.tmpdir(), "aura-chrome-"));
-  profiles.add(profile);
-  const args = [
-    ...gpuArgs(),
-    ...(isShell ? [] : ["--headless"]), // Chrome 109 has old headless only; puppeteer's headless:"new" would fail on Win7
-    "--window-size=1200,2000", "--no-first-run", "--no-default-browser-check",
-    "--disable-extensions", "--disable-background-networking", "--disable-background-timer-throttling",
-    "--disable-renderer-backgrounding", "--mute-audio", `--user-data-dir=${profile}`,
-    ...(process.env.BROWSER_ARGS ? process.env.BROWSER_ARGS.split(/\s+/).filter(Boolean) : []),
-  ];
-  if (forceSoftware) {
-    const i = args.findIndex(a => a.startsWith("--use-angle="));
-    if (i >= 0) args[i] = "--use-angle=swiftshader";
-    else args.push("--use-angle=swiftshader");
-    if (!args.includes("--enable-unsafe-swiftshader")) args.push("--enable-unsafe-swiftshader");
+// Open one browser session of the given kind and load the film page in it. The page setup is the same for both kinds.
+const openKind = async (kind, forceSoftware = false) => {
+  let sess;
+  if (kind === "chrome") {
+    const isShell = /headless[-_]?shell/i.test(path.basename(SHELL));
+    const profile = fs.mkdtempSync(path.join(os.tmpdir(), "aura-chrome-")); // own temporary profile, never the user's
+    profiles.add(profile);
+    const args = [
+      ...gpuArgs(),
+      ...(isShell ? [] : ["--headless"]), // Chrome 109 has old headless only; puppeteer's headless:"new" would fail on Win7
+      "--window-size=1200,2000", "--no-first-run", "--no-default-browser-check",
+      "--disable-extensions", "--disable-background-networking", "--disable-background-timer-throttling",
+      "--disable-renderer-backgrounding", "--mute-audio", `--user-data-dir=${profile}`,
+      ...(process.env.BROWSER_ARGS ? process.env.BROWSER_ARGS.split(/\s+/).filter(Boolean) : []),
+    ];
+    if (forceSoftware) {
+      const i = args.findIndex(a => a.startsWith("--use-angle="));
+      if (i >= 0) args[i] = "--use-angle=swiftshader";
+      else args.push("--use-angle=swiftshader");
+      if (!args.includes("--enable-unsafe-swiftshader")) args.push("--enable-unsafe-swiftshader");
+    }
+    try {
+      sess = await BA.launchChrome({
+        exe: SHELL, args, profile, isShell, protocolTimeout: Math.max(600000, FRAME_TIMEOUT),
+        onProcess: pr => { children.add(pr); pr.on("exit", () => children.delete(pr)); },
+        onClose: () => profiles.delete(profile),
+      });
+    } catch (e) {
+      try { fs.rmSync(profile, {recursive: true, force: true}); } catch {}
+      profiles.delete(profile);
+      throw e;
+    }
+  } else {
+    sess = await BA.attachSandbox({endpoint: BA.sandboxEndpoint(), protocolTimeout: Math.max(600000, FRAME_TIMEOUT)});
   }
-  let b;
+  activeSessions.add(sess);
   try {
-    b = await pp.launch({
-      executablePath: SHELL,
-      headless: isShell ? "shell" : false,
-      pipe: process.platform !== "win32", // Win7: use local websocket, not pipe transport
-      args,
-      protocolTimeout: Math.max(600000, FRAME_TIMEOUT), // CDP calls may wait as long as one frame is allowed to take
-      timeout: 120000,
-      env: {...process.env},
-      dumpio: false,
-    });
-  } catch (e) {
-    fs.rmSync(profile, {recursive: true, force: true}); profiles.delete(profile);
-    throw Error("Could not launch browser (" + SHELL + "): " + e.message);
-  }
-  if (b.process()) { children.add(b.process()); b.process().on("exit", () => children.delete(b.process())); }
-  let p;
-  try {
-    p = await b.newPage();
+    const p = await sess.newPage();
     let errs = 0;
     p.on("pageerror", e => console.log("ERR", String(e.stack ?? e).slice(0, 900)));
     p.on("console", m => (m.type() === "error" || m.text().startsWith("!")) && errs++ < 4 && console.log("LOG", m.text().slice(0, 1800)));
@@ -216,33 +255,48 @@ const open = async (forceSoftware = false) => {
       const info = await p.evaluate("window.glInfo || null");
       console.log("GPU", info);
     }
-    return {b, p, profile};
+    return {kind, s: sess, p};
   } catch (e) {
-    try { await b.close(); } catch {}
-    fs.rmSync(profile, {recursive: true, force: true}); profiles.delete(profile);
+    await closeSession({kind, s: sess});
     throw e;
   }
 };
 
 const closeSession = async sess => {
   if (!sess) return;
-  try { await sess.b.close(); } catch {}
-  children.delete(sess.b.process?.());
-  try { fs.rmSync(sess.profile, {recursive: true, force: true}); } catch {}
-  profiles.delete(sess.profile);
+  try { await sess.s.close(); } catch {}
+  activeSessions.delete(sess.s);
 };
 
 let softwareRetried = false;
+// Opens a browser for rendering. Manual modes (chrome / sandbox) use only their own browser.
+// auto: the browser that worked last is tried first, then the other available one; any switch is announced.
 const openWithFallback = async () => {
-  try { return await open(false); }
-  catch (e) {
-    if (e.message.includes("WebGL") && !softwareRetried && !SW()) {
-      softwareRetried = true;
-      console.log("GPU WebGL failed, retrying with SwiftShader software WebGL...");
-      return await open(true);
+  const order = [ACTIVE, ...PLAN.order.filter(k => k !== ACTIVE)];
+  let failed = null, lastErr = null;
+  for (const kind of order) {
+    try {
+      let sess;
+      try { sess = await openKind(kind, false); }
+      catch (e) {
+        if (kind === "chrome" && e.message.includes("WebGL") && !softwareRetried && !SW()) {
+          softwareRetried = true;
+          console.log("GPU WebGL failed, retrying local Chrome with SwiftShader software WebGL...");
+          sess = await openKind("chrome", true);
+        } else throw e;
+      }
+      if (failed) console.log(`BROWSER FALLBACK: ${failed} did not work (${String(lastErr.message).slice(0, 240)}). Now using ${kind}: ${labelOf(kind)}.`);
+      console.log("Browser in use: " + labelOf(kind));
+      ACTIVE = kind; BROWSER_LABEL = labelOf(kind);
+      return sess;
+    } catch (e) {
+      lastErr = e;
+      if (BMODE !== "auto") throw e; // the user chose this browser: never switch without permission
+      failed = kind;
+      console.log(`Browser ${kind} failed: ${String(e.message).slice(0, 300)}`);
     }
-    throw e;
   }
+  throw lastErr || Error("no browser available");
 };
 
 const renderFrame = async (sess, t, url, label) => {
@@ -267,7 +321,7 @@ if (mode === "still") {
   const n = Math.min(workerLimit(process.env.J ? Number(process.env.J) : undefined), T.length);
   fs.mkdirSync(out, {recursive: true});
   const q = [...T], t0 = Date.now();
-  console.log(`Browser: ${BI.version || SHELL} | stills: ${T.length} | workers: ${n} | ${W}x${H}`);
+  console.log(`Browser (planned): ${BROWSER_LABEL} | stills: ${T.length} | workers: ${n} | ${W}x${H}`);
   let failed = null;
   await Promise.all(Array.from({length: n}, async () => {
     let sess = null;
@@ -329,7 +383,7 @@ if (mode === "still") {
   const total = Z - A;
   const done0 = total - todo.reduce((s, [a, z]) => s + (z - a), 0);
   let done = done0;
-  console.log(`Browser: ${BI.version || SHELL} | ${W}x${H} @ ${FPS} fps | ${(A / FPS).toFixed(2)}-${(Z / FPS).toFixed(2)}s (${total} frames) | workers: ${n} | chunk: ${CHUNK} | RESUME=${RESUME ? 1 : 0}`);
+  console.log(`Browser (planned): ${BROWSER_LABEL} | ${W}x${H} @ ${FPS} fps | ${(A / FPS).toFixed(2)}-${(Z / FPS).toFixed(2)}s (${total} frames) | workers: ${n} | chunk: ${CHUNK} | RESUME=${RESUME ? 1 : 0}`);
   if (done0) console.log(`Resuming: ${done0} valid frames kept, ${total - done0} frames to render`);
   progress(done, total, t0);
 

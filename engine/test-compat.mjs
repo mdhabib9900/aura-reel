@@ -72,8 +72,11 @@ check("FFmpeg 32-bit + libx264 + aac", !!FF && encOK && (!IA32 || peMachine(FF) 
 
 // Browser
 const SH = browser(), BI = browserInfo(SH);
-check("Browser present and version/architecture valid", !!SH && BI.ok,
-  `${SH || "none"} | ${BI.version || BI.reason}` + (BI.machine ? ` | PE=0x${BI.machine.toString(16)}` : ""));
+// A browser is required: local Chrome OR the agent sandbox browser (its endpoint must be configured and answer).
+const SBX = await (await import("./browser-adapter.mjs")).probeSandbox();
+check("A browser is ready (local Chrome or agent sandbox)", (!!SH && BI.ok) || SBX.ok,
+  (!!SH && BI.ok ? `local Chrome: ${SH} | ${BI.version}` : `local Chrome: ${BI.reason || "not found"}`) +
+  (SBX.ok ? ` | sandbox: ${SBX.version}` : ` | sandbox: ${SBX.reason.slice(0, 70)}`));
 if (WIN7) check("Windows 7 browser <= 109", BI.ok && BI.major <= 109, BI.version || "UNVERIFIED on this OS");
 else unverified("Windows 7 Chrome 109 launch", "actual Windows 7 32-bit hardware not available in this test environment");
 
@@ -111,6 +114,32 @@ const PL = A ? plan(C, A) : [];
 check("Music drop lands on big hit", PL.some(c => c.what.includes("DROP on the hit at 6.00")),
   PL.filter(c => c.what.includes("DROP")).map(c => c.what).join("; ") || "none");
 check("Hits parser", JSON.stringify(hitsOf(C)) === "[6]", JSON.stringify(hitsOf(C)));
+
+// Browser selection (auto | chrome | sandbox): pure logic, no browser is started here
+const BA = await import("./browser-adapter.mjs");
+const saved = {m: process.env.BROWSER_MODE, e: process.env.SANDBOX_BROWSER_CDP, s: process.env.SHELL_EXE};
+try {
+  delete process.env.BROWSER_MODE; delete process.env.SANDBOX_BROWSER_CDP;
+  check("Browser mode default is auto", BA.requestedMode() === "auto", BA.requestedMode());
+  process.env.BROWSER_MODE = "bogus";
+  let rejected = false; try { BA.requestedMode(); } catch { rejected = true; }
+  check("Unknown browser mode is rejected", rejected, "BROWSER_MODE=bogus -> error");
+  process.env.BROWSER_MODE = "SANDBOX";
+  check("Browser mode is case-insensitive", BA.requestedMode() === "sandbox", "SANDBOX -> sandbox");
+  const noEp = await BA.probeSandbox(null);
+  check("Sandbox: no endpoint means unavailable, nothing guessed", !noEp.ok && /no endpoint/.test(noEp.reason), noEp.reason.slice(0, 90));
+  const down = await BA.probeSandbox("http://127.0.0.1:9", 2000);
+  check("Sandbox: unreachable endpoint gives a clear reason", !down.ok && /not reachable/.test(down.reason), down.reason.slice(0, 90));
+  process.env.SHELL_EXE = process.execPath; // structure test only: the Node binary stands in for a browser path
+  const pc = await BA.plan("chrome"), ps = await BA.plan("sandbox"), pa = await BA.plan("auto");
+  check("Manual chrome never uses the sandbox", JSON.stringify(pc.order) === '["chrome"]' && !pc.order.includes("sandbox"), JSON.stringify(pc.order));
+  check("Manual sandbox never uses local Chrome", !ps.order.includes("chrome") && ps.order.length === 0, JSON.stringify(ps.order) + " (no endpoint set)");
+  check("Auto without any browser says so", pa.order.length === 1 && pa.order[0] === "chrome", "auto with only a local browser -> chrome");
+} finally {
+  for (const [k, v] of [["BROWSER_MODE", saved.m], ["SANDBOX_BROWSER_CDP", saved.e], ["SHELL_EXE", saved.s]]) {
+    if (v === undefined) delete process.env[k]; else process.env[k] = v;
+  }
+}
 
 const fails = results.filter(r => r.status === "FAIL").length;
 console.log(`\nSummary: ${results.length - fails}/${results.length} PASS/UNVERIFIED, ${fails} FAIL`);

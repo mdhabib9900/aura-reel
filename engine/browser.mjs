@@ -1,3 +1,4 @@
+// node browser.mjs status   (see below)
 // node browser.mjs   optional: download the pinned 32-bit Chromium 109 snapshot for Windows 7
 // Revision 1070081 (Win/ = 32-bit) corresponds to 109.0.5414.120, the last Chrome branch for Win7.
 // Requires internet access to storage.googleapis.com; if blocked, install Chrome 109 32-bit manually
@@ -7,6 +8,13 @@ import path from "path";
 import {install, Browser, BrowserPlatform} from "@puppeteer/browsers";
 import {browser, browserInfo, peMachine, DIR} from "./tools.mjs";
 
+// node browser.mjs status   shows the browser mode and what is available now (starts no browser)
+if (process.argv[2] === "status") {
+  const BA = await import("./browser-adapter.mjs");
+  const PLAN = await BA.plan(BA.requestedMode());
+  console.log(BA.describePlan(PLAN));
+  process.exit(PLAN.order.length ? 0 : 1);
+}
 const BUILD = process.env.CHROMIUM_BUILD || "1070081";
 const existing = browser();
 if (existing && browserInfo(existing).ok) {

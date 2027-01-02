@@ -124,6 +124,7 @@ Bold serif, white with a dark outline, 1-4 words, change with the voice. They ap
 ## 8. Engine (`engine/`, copy it to `reel/engine/`)
 ```
 node setup.mjs                                                        # once
+node browser.mjs status                                               # which browser is used now: auto, chrome or sandbox
 S=.5 Q=.8 M=./film_x.js node render.mjs still out/s 0.6 2.4 7.1       # single pictures
 S=1 Q=1.5 M=./film_x.js node render.mjs still out/big 7.1             # close check
 S=.25 Q=.3 M=./film_x.js LEN=12 node render.mjs video out/draft.mp4 3 # small draft
@@ -135,6 +136,7 @@ node finish.mjs out/film.mp4 out/sound.wav ../my-reel_v1.mp4          # finished
 node finish.mjs out/film.mp4 out/sound_no-song.wav ../my-reel_v1_no-song.mp4   # for the song inside the app
 ```
 S = size, Q = quality, M = film file, LEN = seconds, last number = browsers at the same time (auto-capped to 1 on 2 GB RAM or 32-bit Node, up to 3 on a strong 64-bit computer). If a render was stopped, start it again with `RESUME=1` (valid chunks are decode-checked and kept; only missing or corrupt ones are rendered again).
+**Browser** (details: `references/browsers.md`). `auto` (default) uses the local Google Chrome if it is ready, otherwise the agent sandbox browser, and says so when it switches. `chrome` uses only the local Google Chrome. `sandbox` uses only the agent sandbox browser. Choose with `BROWSER_MODE=chrome node render.mjs ...` or in `engine/browser.json`: `{"mode":"chrome"}`. The sandbox browser needs its DevTools address in `SANDBOX_BROWSER_CDP` (or `"sandboxEndpoint"` in `browser.json`); without it the sandbox is reported as unavailable. Every render prints the plan first, then `Browser in use: ...` once a browser has actually opened (and `BROWSER FALLBACK: ...` if it had to switch). Browser mode changes only which browser draws the frames; the picture, the frame rate and the encoding stay the same.
 
 **One change in a finished film**: `... node render.mjs video out/fix.mp4 3 41 43.5` renders only 41-43.5 s, then replace that part with ffmpeg (cut on full frames, `trim=start_frame=`), and run `finish.mjs` with the next number.
 

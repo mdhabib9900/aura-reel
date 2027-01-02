@@ -70,6 +70,10 @@ If no suitable browser is found they **stop with a clear error** instead of sile
 
 Use `SHELL_EXE` for *any* compatible 32-bit Chromium/Chrome executable (e.g. portable Chromium 109).
 
+### Browser modes (auto / chrome / sandbox)
+
+`BROWSER_MODE` or `engine/browser.json` chooses the browser: `auto` (default: local Chrome if ready, otherwise the agent sandbox browser, announced), `chrome` (local Chrome only), or `sandbox` (agent sandbox browser only, needs `SANDBOX_BROWSER_CDP`). Check what is available now with `node browser.mjs status`. Full details and what is and is not verified: `references/browsers.md`.
+
 ## 4. Setup and generation workflow
 
 Work inside a copy of the skill's `engine/` (e.g. `C:\reels\reel\engine\`), never inside `.claude\skills\aura-reel\`:
